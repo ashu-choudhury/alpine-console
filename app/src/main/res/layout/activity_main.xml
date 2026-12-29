@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="#000000"
+    android:fitsSystemWindows="true">
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/console"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#000000"
+        android:contentDescription="Console output"
+        android:scrollbars="vertical" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:background="#101010">
+
+        <Button android:id="@+id/key_ctrl" style="@style/KeyButton" android:text="Ctrl"
+            android:contentDescription="Control latch. Applies to the next character you type." />
+        <Button android:id="@+id/key_alt" style="@style/KeyButton" android:text="Alt"
+            android:contentDescription="Alt latch. Prefixes the next line you send with escape." />
+        <Button android:id="@+id/key_esc" style="@style/KeyButton" android:text="Esc"
+            android:contentDescription="Escape" />
+        <Button android:id="@+id/key_tab" style="@style/KeyButton" android:text="Tab"
+            android:contentDescription="Tab" />
+        <Button android:id="@+id/key_up" style="@style/KeyButton" android:text="Up"
+            android:contentDescription="Arrow up, previous command" />
+        <Button android:id="@+id/key_down" style="@style/KeyButton" android:text="Dn"
+            android:contentDescription="Arrow down, next command" />
+        <Button android:id="@+id/key_left" style="@style/KeyButton" android:text="Lt"
+            android:contentDescription="Arrow left" />
+        <Button android:id="@+id/key_right" style="@style/KeyButton" android:text="Rt"
+            android:contentDescription="Arrow right" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:background="#101010">
+
+        <EditText
+            android:id="@+id/input"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:hint="Type a command"
+            android:contentDescription="Command input"
+            android:imeOptions="actionSend"
+            android:inputType="textNoSuggestions|textVisiblePassword"
+            android:maxLines="3"
+            android:textColor="#ffffff"
+            android:textColorHint="#808080" />
+
+        <Button
+            android:id="@+id/send"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Send"
+            android:contentDescription="Send the typed line to the machine" />
+    </LinearLayout>
+</LinearLayout>
