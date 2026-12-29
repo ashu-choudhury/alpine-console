@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+env:
+  # Pinned: the native library and firmware come from this exact commit.
+  NEOTTY_SHA: bd11a1f937d90c1691b061938f50d5f25df83965
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,10 +25,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: '8.7'
+      - name: Install Gradle
+        run: |
+          set -e
+          curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          unzip -q /tmp/gradle.zip -d "$HOME"
+          echo "$HOME/gradle-8.7/bin" >> "$GITHUB_PATH"
 
       - name: Install guest build tools
         run: |
@@ -32,9 +38,7 @@ jobs:
           sudo apt-get install -y qemu-utils e2fsprogs qemu-system-x86
 
       - name: Build the Alpine disk image
-        run: sudo -E sh guest/build-rootfs.sh
-        env:
-          OUT: ${{ github.workspace }}/guest/out
+        run: sudo env OUT="$GITHUB_WORKSPACE/guest/out" sh guest/build-rootfs.sh
 
       - name: Boot the guest headlessly and wait for a shell
         run: sudo sh guest/test-boot.sh guest/out/alpine-root.img guest/out/vmlinuz-virt guest/out/initramfs-virt 240
@@ -42,7 +46,7 @@ jobs:
       - name: Fetch the native QEMU and its firmware
         run: |
           set -e
-          BASE=https://raw.githubusercontent.com/LukeXeon/neotty/main
+          BASE="https://raw.githubusercontent.com/LukeXeon/neotty/$NEOTTY_SHA"
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets
           curl -fsSL -o app/src/main/jniLibs/arm64-v8a/libqemu-jni.so "$BASE/external/libqemu-jni/jniLibs/arm64-v8a/libqemu-jni.so"
           for f in bios-256k.bin kvmvapic.bin efi-virtio.rom; do

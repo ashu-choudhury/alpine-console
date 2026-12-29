@@ -79,7 +79,7 @@ public class MainActivity extends Activity implements AnsiText.Sink {
 
     @Override
     public void onLine(CharSequence line) {
-        final CharSequence text = line == null ? "" : line.toString().trim();
+        final CharSequence text = line == null ? "" : trimTrailing(line.toString());
         ui.post(() -> {
             boolean atBottom = isAtBottom();
             adapter.commitLine(text);
@@ -112,6 +112,13 @@ public class MainActivity extends Activity implements AnsiText.Sink {
         boolean atBottom = isAtBottom();
         adapter.setPartial(value);
         if (atBottom) scrollToBottom();
+    }
+
+    /** Drop trailing spaces only. Leading indentation is meaningful output. */
+    private static String trimTrailing(String value) {
+        int end = value.length();
+        while (end > 0 && value.charAt(end - 1) == ' ') end--;
+        return value.substring(0, end);
     }
 
     private boolean isAtBottom() {
