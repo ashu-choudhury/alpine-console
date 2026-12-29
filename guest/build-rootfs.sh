@@ -56,6 +56,11 @@ cp "$ROOT/boot/vmlinuz-virt" "$OUT/vmlinuz-virt" 2>/dev/null || true
 cp "$ROOT/boot/initramfs-virt" "$OUT/initramfs-virt" 2>/dev/null || true
 ls -l "$OUT"/vmlinuz-virt "$OUT"/initramfs-virt 2>/dev/null || echo "warn: no kernel extracted"
 
+# mkinitfs writes the initramfs 0600. Anything that consumes these artifacts
+# may not be running as root, so make them readable here rather than making
+# every caller remember to chmod them.
+chmod a+r "$OUT/vmlinuz-virt" "$OUT/initramfs-virt" 2>/dev/null || true
+
 umount "$ROOT/proc" 2>/dev/null || true
 rm -f "$ROOT/configure-rootfs.sh"
 rm -rf "$ROOT/proc" "$ROOT/sys" "$ROOT/run"
@@ -67,6 +72,7 @@ chown -R 0:0 "$ROOT"
 echo "==> building $IMG ($IMG_SIZE)"
 rm -f "$IMG"
 mke2fs -q -t ext4 -F -L alpine -m 0 -d "$ROOT" "$IMG" "$IMG_SIZE"
+chmod a+r "$IMG"
 
 echo "==> result"
 ls -l "$IMG"
