@@ -3,6 +3,15 @@ name: Build APK
 on:
   push:
     branches: [ main ]
+    # Only the Alpine app's own files should rebuild it. Without this, a push that
+    # touches anything else in the repo (for example fingerpoint/) starts a full
+    # guest build and publishes a new release.
+    paths:
+      - 'app/**'
+      - 'guest/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle.properties'
   workflow_dispatch:
 
 permissions:
