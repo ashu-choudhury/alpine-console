@@ -1,6 +1,7 @@
 package dev.fingerpoint.probe;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.Intent;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.graphics.Bitmap;
 import android.os.Build;
@@ -34,6 +35,9 @@ import java.util.function.Consumer;
  * for the apps this exists to serve it fires never or uselessly.
  */
 public class ProbeService extends AccessibilityService {
+
+    /** Floor between model calls. Rapid touches coalesce instead of queueing up work. */
+    private static final long MIN_INFER_INTERVAL_MS = 600;
     static final String TAG = "Fingerpoint";
 
     /** Finger must be still this long before we spend a model call. */
@@ -60,6 +64,8 @@ public class ProbeService extends AccessibilityService {
     private volatile Runnable pendDone;
     private volatile boolean forceCapture = true;
     private Runnable settleTask;
+    private long lastInferAt;
+    private int coalesced;
     private boolean inspectMode = true;
 
     // self test state
@@ -104,6 +110,13 @@ public class ProbeService extends AccessibilityService {
     public void setInspectMode(boolean on) {
         inspectMode = on;
         applyServiceInfo();
+        if (!on) {
+            cancelSettle();
+            pending = false;
+            pendDone = null;
+            cache.clear();
+            if (engine instanceof CactusEngine) ((CactusEngine) engine).unload();
+        }
         if (speaker != null) speaker.say(on ? "Reading on." : "Reading paused. Single taps work normally.");
     }
 
@@ -229,12 +242,19 @@ public class ProbeService extends AccessibilityService {
     private void requestDescribe(final float x, final float y, final Runnable onDone) {
         if (engine == null) { if (onDone != null) onDone.run(); return; }
         if (busy) {
+            if (!pending) stats.coalesced++;
             pending = true; pendX = x; pendY = y; pendDone = onDone;
+            return;
+        }
+        long since = SystemClock.uptimeMillis() - lastInferAt;
+        if (since < MIN_INFER_INTERVAL_MS) {
+            stats.coalesced++;
+            ui.postDelayed(() -> requestDescribe(x, y, onDone), MIN_INFER_INTERVAL_MS - since);
             return;
         }
         ensureFrame((frame, err) -> {
             if (frame == null) {
-                speak("Cannot see the screen.");
+                speak(captureError(err));
                 if (onDone != null) onDone.run();
                 return;
             }
@@ -258,6 +278,7 @@ public class ProbeService extends AccessibilityService {
             return;
         }
         busy = true;
+        lastInferAt = SystemClock.uptimeMillis();
         bg.execute(() -> {
             long t0 = SystemClock.uptimeMillis();
             String out = engine.describe(crop);
@@ -266,12 +287,16 @@ public class ProbeService extends AccessibilityService {
             stats.recordInference(ms, out != null);
             ui.post(() -> {
                 busy = false;
-                if (out != null && !out.isEmpty()) {
+                if (plausible(out)) {
                     cache.put(key, out);
                     speak(out);
                 } else {
                     stats.failures++;
-                    speak("No description.");
+                    if (engine instanceof CactusEngine && !engine.ready()) {
+                        speak(((CactusEngine) engine).spokenState());
+                    } else {
+                        speak("Nothing recognisable there.");
+                    }
                 }
                 if (onDone != null) onDone.run();
                 if (pending) {
@@ -282,6 +307,32 @@ public class ProbeService extends AccessibilityService {
                 }
             });
         });
+    }
+
+    private String captureError(int code) {
+        if (code == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW)
+            return "The screen is locked or protected, so I cannot read it.";
+        if (code == ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS)
+            return "I lost permission to read the screen. Turn the screen reader back on in settings.";
+        if (code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT)
+            return "Too soon. Try again.";
+        if (code == ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY)
+            return "The screen is not available right now.";
+        return "I could not capture the screen.";
+    }
+
+    /** Reject empty, punctuation-only and degenerate output rather than speaking it. */
+    static boolean plausible(String s) {
+        if (s == null) return false;
+        String t = s.trim();
+        if (t.length() < 3) return false;
+        boolean hasLetter = false;
+        for (int i = 0; i < t.length(); i++) if (Character.isLetter(t.charAt(i))) { hasLetter = true; break; }
+        if (!hasLetter) return false;
+        char first = t.charAt(0);
+        int same = 0;
+        for (int i = 0; i < t.length(); i++) if (t.charAt(i) == first) same++;
+        return same < t.length() * 0.6;
     }
 
     private void speak(String text) {
@@ -298,6 +349,7 @@ public class ProbeService extends AccessibilityService {
     public void selfTest(Consumer<String> done) {
         if (busy) { done.accept("busy"); return; }
         stats.reset();
+        stats.engineState = engineName();
         cache.clear();
         testIndex = 0;
         testTotal = 9;
@@ -328,16 +380,32 @@ public class ProbeService extends AccessibilityService {
     public Stats stats() { return stats; }
 
     @Override
-    public void onDestroy() {
-        INSTANCE = null;
+    public boolean onUnbind(Intent intent) {
+        shutdown();
+        return super.onUnbind(intent);
+    }
+
+    private void shutdown() {
+        cancelSettle();
+        pending = false;
+        pendDone = null;
         if (engine != null) engine.stop();
         if (speaker != null) speaker.shutdown();
+        bg.shutdownNow();
+        shots.shutdownNow();
+    }
+
+    public void onDestroy() {
+        INSTANCE = null;
+        shutdown();
         super.onDestroy();
     }
 
     /** Counters and timings, so the phone's own behaviour can be reported instead of guessed. */
     public static final class Stats {
         public int describes, cacheHits, inferences, failures;
+        public String engineState = "unknown";
+        public int coalesced;
         public long lastInferMs, totalInferMs, maxInferMs, totalCaptureMs;
         public int captures;
 
@@ -360,17 +428,25 @@ public class ProbeService extends AccessibilityService {
             describes = cacheHits = inferences = failures = 0;
             lastInferMs = totalInferMs = maxInferMs = totalCaptureMs = 0;
             captures = 0;
+            coalesced = 0;
+            engineState = "unknown";
         }
 
         public synchronized String summary() {
+            long used = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024);
             long avg = inferences > 0 ? totalInferMs / inferences : 0;
             long avgCap = captures > 0 ? totalCaptureMs / captures : 0;
-            return "points " + describes
+            return "engine " + engineState + ". "
+                    + "captures " + captures + ". "
+                    + "points " + describes
                     + ", model calls " + inferences
+                    + ", failures " + failures
                     + ", cache hits " + cacheHits
+                    + ", coalesced " + coalesced
                     + ", average model " + avg + " ms"
                     + ", worst " + maxInferMs + " ms"
-                    + ", average capture " + avgCap + " ms";
+                    + ", average capture " + avgCap + " ms"
+                    + ", memory " + used + " MB";
         }
     }
 }
