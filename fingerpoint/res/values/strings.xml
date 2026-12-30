@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Fingerpoint</string>
+    <string name="service_name">Fingerpoint screen reader</string>
+    <string name="service_desc">Reads what is under your finger from the screen pixels. It never reads the accessibility tree.</string>
+</resources>
