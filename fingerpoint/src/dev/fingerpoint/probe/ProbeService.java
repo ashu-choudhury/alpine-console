@@ -76,9 +76,6 @@ public class ProbeService extends AccessibilityService {
         applyServiceInfo();
         buildEngine();
         Log.i(TAG, "connected, engine=" + (engine == null ? "none" : engine.name()));
-        ui.postDelayed(() -> {
-            if (speaker != null) speaker.say("Fingerpoint ready. " + engineName() + ".");
-        }, 700);
     }
 
     private void applyServiceInfo() {
@@ -113,13 +110,42 @@ public class ProbeService extends AccessibilityService {
     public boolean isInspectMode() { return inspectMode; }
 
     private void buildEngine() {
-        MtmdEngine m = new MtmdEngine(this);
-        m.start();
-        if (m.ready()) {
-            engine = m;
-        } else {
-            engine = new PixelEngine();
-        }
+        // Cactus init hits the network and the disk, so it never runs on the main thread.
+        bg.execute(() -> {
+            final CactusEngine c = new CactusEngine(this);
+            c.start();
+            final boolean ok = c.ready();
+            final String err = c.lastError();
+            ui.post(() -> {
+                engine = ok ? c : new PixelEngine();
+                if (speaker != null) {
+                    speaker.say(ok
+                            ? "Fingerpoint ready. Mirage."
+                            : "Fingerpoint ready, but Mirage is not available"
+                              + (err == null ? "" : ": " + err) + ". Reading pixel summaries instead.");
+                }
+            });
+        });
+    }
+
+    /** Download and load the model. Spoken progress, because he cannot read a spinner. */
+    public void prepareModel(final Consumer<String> cb) {
+        if (speaker != null) speaker.say("Preparing Mirage. This downloads about twenty megabytes.");
+        bg.execute(() -> {
+            final CactusEngine c = new CactusEngine(this);
+            c.start();
+            final boolean ok = c.ready();
+            final String err = c.lastError();
+            ui.post(() -> {
+                if (ok) {
+                    engine = c;
+                    cache.clear();
+                }
+                String msg = ok ? "Mirage ready." : "Mirage not ready. " + (err == null ? "Unknown reason." : err);
+                speak(msg);
+                if (cb != null) cb.accept(msg);
+            });
+        });
     }
 
     public String engineName() {

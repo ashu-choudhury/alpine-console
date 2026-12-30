@@ -32,7 +32,7 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView status;
     private TextView progress;
-    private Button downloadFast, downloadAccurate, inspectToggle;
+    private Button prepareBtn, inspectToggle;
     private volatile boolean downloading;
 
     @Override
@@ -60,8 +60,12 @@ public class MainActivity extends Activity {
             say("Find Fingerpoint in the list and turn it on.");
         });
 
-        downloadFast = addButton(root, "2. Download fast model, 266 MB", v -> download(Prefs.MODEL_FAST));
-        downloadAccurate = addButton(root, "2b. Download accurate model, 521 MB", v -> download(Prefs.MODEL_ACCURATE));
+        prepareBtn = addButton(root, "2. Prepare the Mirage model, 21 MB", v -> {
+            ProbeService s = ProbeService.get();
+            if (s == null) { say("Screen reader is off."); return; }
+            progress.setText("Preparing model\u2026");
+            s.prepareModel(msg -> progress.setText(msg));
+        });
 
         addButton(root, "3. Speak the middle of the screen", v -> {
             ProbeService s = ProbeService.get();
@@ -134,8 +138,7 @@ public class MainActivity extends Activity {
             sb.append("\nEngine: ").append(s.engineName());
             sb.append("\nReading: ").append(s.isInspectMode() ? "on" : "paused");
         }
-        sb.append("\nModel: ").append(Prefs.model(this));
-        sb.append(Prefs.modelsPresent(this) ? " (downloaded)" : " (not downloaded)");
+        sb.append("\nModel: Mirage, fetched and loaded by the Cactus runtime");
         sb.append("\nThermal: ").append(thermalName(thermal()));
         sb.append("\nBattery: ").append(battery()).append("%");
         sb.append("\nThreads: ").append(Prefs.threads(this));
@@ -183,78 +186,6 @@ public class MainActivity extends Activity {
         if (svc != null) return; // the service speaks for itself
         Toast.makeText(this, s, Toast.LENGTH_LONG).show();
         Log.i(TAG, s);
-    }
-
-    // ---- model download -------------------------------------------------
-
-    private void download(final String id) {
-        if (downloading) { say("Already downloading."); return; }
-        downloading = true;
-        final String[] urls = Prefs.urls(id);
-        final String[] dests = Prefs.files(this, id);
-        final long[] sizes = Prefs.sizes(id);
-        say("Downloading model. Keep the app open.");
-        progress.setText("Starting download\u2026");
-        new Thread(() -> {
-            boolean ok = true;
-            for (int i = 0; i < urls.length && ok; i++) {
-                ok = fetch(urls[i], new File(dests[i]), sizes[i], i);
-            }
-            final boolean done = ok;
-            ui.post(() -> {
-                downloading = false;
-                if (done) {
-                    Prefs.setModel(MainActivity.this, id);
-                    progress.setText("Model ready.");
-                    ProbeService s = ProbeService.get();
-                    if (s != null) s.reloadEngine();
-                    Toast.makeText(MainActivity.this, "Model ready", Toast.LENGTH_LONG).show();
-                } else {
-                    progress.setText("Download failed. Check the connection and try again.");
-                }
-                refresh();
-            });
-        }, "model-download").start();
-    }
-
-    private boolean fetch(String url, File dest, long expected, int index) {
-        File tmp = new File(dest.getAbsolutePath() + ".part");
-        HttpURLConnection c = null;
-        try {
-            c = (HttpURLConnection) new URL(url).openConnection();
-            c.setConnectTimeout(20000);
-            c.setReadTimeout(30000);
-            c.setInstanceFollowRedirects(true);
-            c.connect();
-            int code = c.getResponseCode();
-            if (code != 200) { Log.w(TAG, "http " + code + " for " + url); return false; }
-            long total = c.getContentLengthLong();
-            if (total <= 0) total = expected;
-            try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(tmp)) {
-                byte[] buf = new byte[1 << 16];
-                long got = 0;
-                long lastPost = 0;
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    out.write(buf, 0, n);
-                    got += n;
-                    long now = System.currentTimeMillis();
-                    if (now - lastPost > 500) {
-                        lastPost = now;
-                        final int pct = total > 0 ? (int) (100 * got / total) : 0;
-                        final long gotFinal = got;
-                        ui.post(() -> progress.setText("File " + (index + 1) + " of 2: " + pct
-                                + "% of " + (gotFinal / (1024 * 1024)) + " MB"));
-                    }
-                }
-            }
-            return tmp.renameTo(dest);
-        } catch (Throwable t) {
-            Log.w(TAG, "download failed", t);
-            return false;
-        } finally {
-            if (c != null) c.disconnect();
-        }
     }
 
     // ---- self test ------------------------------------------------------
